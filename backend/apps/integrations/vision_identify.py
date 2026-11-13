@@ -174,19 +174,27 @@ def is_daily_quota(response) -> bool:
     return any("PerDay" in violation.get("quotaId", "") for d in details for violation in d.get("violations", []))
 
 
-def _post_with_retries(url: str, api_key: str, payload: dict, timeout: int = 30, max_attempts: int = MAX_ATTEMPTS):
+def _post_with_retries(
+    url: str, api_key: str, payload: dict, timeout: int = 30, max_attempts: int = MAX_ATTEMPTS, hand_over: bool = False
+):
     """Google's API briefly returns 429/5xx (overloaded, rate-limited) or drops
     a connection even when nothing is wrong with the request. One of those must
     not fail a scan the user spent time photographing, so these are retried with
     a short backoff; permanent errors (bad key, bad request, retired model) and
-    a spent daily quota return immediately. Raises IdentifyError if every attempt
-    failed to connect."""
+    a spent daily quota return immediately.
+
+    With hand_over (another model is still left to try), an overloaded model
+    ("high demand", 5xx) or a timeout returns at once instead: Google's overload
+    lasts minutes, so the next model is the faster cure. Raises IdentifyError if
+    every attempt failed to connect."""
     last_error = None
     for attempt in range(1, max_attempts + 1):
         try:
             response = requests.post(url, params={"key": api_key}, json=payload, timeout=timeout)
         except requests.Timeout:
             last_error = IdentifyError("ai_timeout", "The AI took too long to respond. Please try again.")
+            if hand_over:
+                break
         except requests.RequestException:
             last_error = IdentifyError(
                 "ai_unreachable", "The server couldn't reach the AI service. Please try again shortly."
@@ -196,12 +204,20 @@ def _post_with_retries(url: str, api_key: str, payload: dict, timeout: int = 30,
                 response.status_code not in RETRYABLE_STATUSES
                 or attempt == max_attempts
                 or (response.status_code == 429 and is_daily_quota(response))
+                or (hand_over and response.status_code >= 500)
             ):
                 return response
             last_error = None
         if attempt < max_attempts:
             time.sleep(1.5 * attempt)
     raise last_error
+
+
+# Statuses that send a request on to the next model: out of quota (429), retired (404),
+# overloaded or failing (5xx). Anything else -- success or a permanent error -- is final.
+HAND_OVER_STATUSES = {404, 429, 500, 502, 503, 504}
+# Stop starting new models after this long, so the phone isn't left waiting on a dead service.
+FALLBACK_BUDGET_SECONDS = 60
 
 
 def post_with_model_fallback(
@@ -213,16 +229,31 @@ def post_with_model_fallback(
     kind: str = "vision",
 ):
     """POST to the first model that will take the request. A model that is out
-    of quota (429) or retired (404) hands over to the next; any other answer,
-    success or a permanent error, is final. If every model refuses, the last
-    refusal is returned so the caller reports the real reason."""
+    of quota, retired, overloaded, failing or too slow hands over to the next;
+    any other answer, success or a permanent error, is final. If every model
+    refuses, the last refusal is returned so the caller reports the real reason
+    (or, if none answered at all, the connection error is raised)."""
+    models = models or configured_models(kind)
+    started = time.monotonic()
     response = None
-    for model in models or configured_models(kind):
-        response = _post_with_retries(API_URL.format(model=model), api_key, payload, timeout, max_attempts)
-        if response.status_code not in (404, 429):
-            if response.status_code == 200:
-                _usage.set(_usage.get() + [usage_of(response)])
-            return response
+    error = None
+    for index, model in enumerate(models):
+        last = index == len(models) - 1 or time.monotonic() - started > FALLBACK_BUDGET_SECONDS
+        try:
+            response = _post_with_retries(
+                API_URL.format(model=model), api_key, payload, timeout, max_attempts, hand_over=not last
+            )
+        except IdentifyError as exc:
+            error = exc
+        else:
+            if response.status_code not in HAND_OVER_STATUSES:
+                if response.status_code == 200:
+                    _usage.set(_usage.get() + [usage_of(response)])
+                return response
+        if last:
+            break
+    if response is None:
+        raise error
     return response
 
 

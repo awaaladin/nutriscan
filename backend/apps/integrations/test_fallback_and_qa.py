@@ -67,6 +67,33 @@ class ModelFallbackTests(SimpleTestCase):
                     identify_product_from_images(IMAGES)
             self.assertEqual(len(post.call_args_list), 1, status)
 
+    def test_overloaded_model_hands_over_to_the_next_at_once(self):
+        # Google's "This model is currently experiencing high demand" (503) lasts minutes.
+        with patch(POST, side_effect=[Resp(503), Resp()]) as post, patch(SLEEP) as sleep:
+            result = identify_product_from_images(IMAGES)
+        self.assertEqual(result["name"], "Golden Morn")
+        self.assertEqual(urls(post), ["m1", "m2"])
+        sleep.assert_not_called()
+
+    def test_slow_model_hands_over_to_the_next(self):
+        import requests
+
+        with patch(POST, side_effect=[requests.Timeout(), Resp()]) as post, patch(SLEEP):
+            identify_product_from_images(IMAGES)
+        self.assertEqual(urls(post), ["m1", "m2"])
+
+    def test_last_model_still_gets_its_retries(self):
+        with patch(POST, side_effect=[Resp(503), Resp(503), Resp(503), Resp()]) as post, patch(SLEEP):
+            identify_product_from_images(IMAGES)
+        self.assertEqual(urls(post), ["m1", "m2", "m3", "m3"])
+
+    def test_every_model_overloaded_reports_the_real_error(self):
+        with patch(POST, return_value=Resp(503)) as post, patch(SLEEP):
+            with self.assertRaises(IdentifyError) as ctx:
+                identify_product_from_images(IMAGES)
+        self.assertEqual(urls(post), ["m1", "m2", "m3", "m3", "m3"])
+        self.assertEqual(ctx.exception.reason, "ai_error")
+
 
 @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"})
 @override_settings(GEMINI_CHAT_MODELS=["c1", "c2"])
