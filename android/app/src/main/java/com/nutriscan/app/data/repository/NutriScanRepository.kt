@@ -41,6 +41,7 @@ import com.nutriscan.app.data.model.TokenPair
 import com.nutriscan.app.data.model.UserPreferences
 import com.nutriscan.app.data.remote.ApiService
 import com.nutriscan.app.data.remote.describeFailure
+import com.nutriscan.app.data.remote.describeRegistrationFailure
 import com.nutriscan.app.data.remote.friendlyErrorMessage
 import com.nutriscan.app.data.remote.parseServerError
 import kotlinx.coroutines.flow.Flow
@@ -79,8 +80,7 @@ class NutriScanRepository(
     suspend fun register(request: RegisterRequest): Result<RegisterResponse> = runCatching {
         val response = api.register(request)
         if (!response.isSuccessful) {
-            val message = if (response.code() == 400) "That username or email is already taken." else friendlyErrorMessage(response.code())
-            error(message)
+            error(describeRegistrationFailure(response.code(), response.errorBody()?.string()))
         }
         val body = requireNotNull(response.body())
         sessionManager.saveTokens(body.access, body.refresh)

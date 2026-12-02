@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 
 import requests
@@ -5,7 +6,11 @@ from django.conf import settings
 
 from apps.products.medicine_names import GENERIC_MEDICINE_KEYWORDS, is_known_medicine_name
 
+logger = logging.getLogger(__name__)
+
 OFF_API_URL = "https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
+# Open Food Facts answers 403 to the default python-requests identity, so say who we are.
+OFF_HEADERS = {"User-Agent": "NutriScan/0.4 (nutrition scanner app; https://nutriscan-download.vercel.app)"}
 
 
 def _classify_product_type(product: dict) -> str:
@@ -36,12 +41,17 @@ class OpenFoodFactsClient:
         try:
             response = requests.get(
                 OFF_API_URL.format(barcode=barcode),
+                headers=OFF_HEADERS,
                 timeout=getattr(settings, "OPEN_FOOD_FACTS_TIMEOUT", 5),
             )
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            logger.warning("Open Food Facts lookup for %s failed: %s", barcode, exc)
             return None
 
         if response.status_code != 200:
+            # A 404 just means the product isn't listed; anything else (403, 429, 5xx) is a problem on our side.
+            if response.status_code != 404:
+                logger.warning("Open Food Facts answered %s for %s", response.status_code, barcode)
             return None
 
         payload = response.json()

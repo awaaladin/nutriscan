@@ -48,3 +48,35 @@ fun describeFailure(code: Int, error: ServerError?): String {
 }
 
 fun describeFailure(response: Response<*>): String = describeFailure(response.code(), parseServerError(response))
+
+/** Says what was wrong with a sign-up the server refused. A 400 can mean a missing consent box, a weak password
+ * or a taken name, so it must not always claim the name is taken. [body] is the raw error body, if any. */
+fun describeRegistrationFailure(code: Int, body: String?): String {
+    if (code != 400) return friendlyErrorMessage(code)
+    @Suppress("UNCHECKED_CAST")
+    val fields: Map<String, Any?> = try {
+        (Gson().fromJson(body, Map::class.java) as? Map<String, Any?>) ?: emptyMap()
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    fun first(key: String): String? = when (val value = fields[key]) {
+        is List<*> -> value.firstOrNull()?.toString()
+        is String -> value
+        else -> null
+    }
+
+    val username = first("username")
+    val email = first("email")
+    val password = first("password")
+    return when {
+        fields.containsKey("accept_terms") || fields.containsKey("health_consent") ->
+            "Please accept the Terms and Privacy Policy and give your health-data consent to create an account."
+        username?.contains("exist", ignoreCase = true) == true ||
+            email?.contains("exist", ignoreCase = true) == true -> "That username or email is already taken."
+        password != null -> password
+        email != null -> "Please enter a valid email address."
+        username != null -> username
+        else -> friendlyErrorMessage(400)
+    }
+}
