@@ -17,7 +17,7 @@ if [ -z "$RUN_ID" ]; then
   exit 1
 fi
 rm -rf apk-output
-gh run download "$RUN_ID" -n app-debug -D apk-output
+gh run download "$RUN_ID" -n app-release -D apk-output
 cp apk-output/*.apk download/nutriscan.apk
 
 # The download page reads its version, size, date and SHA-256 from release.json, so write it

@@ -11,3 +11,6 @@
 -keep class * extends com.google.gson.TypeAdapter
 -dontwarn okhttp3.**
 -dontwarn retrofit2.**
+
+# Parsed by Gson from error bodies, so its field names must survive shrinking.
+-keep class com.nutriscan.app.data.remote.ServerError { *; }

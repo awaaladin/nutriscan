@@ -12,8 +12,11 @@ plugins {
 // CI checkouts without the real keystore keep working.
 val keystoreProperties = Properties()
 val keystorePropertiesFile = file("keystore.properties")
-val hasReleaseSigning = keystorePropertiesFile.exists()
-if (hasReleaseSigning) {
+// CI restores the key from GitHub secrets and passes KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD,
+// so every build is signed with the same key and installs as an update over the last one.
+val ciKeyPath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning = ciKeyPath != null || keystorePropertiesFile.exists()
+if (ciKeyPath == null && keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
@@ -25,8 +28,8 @@ android {
         applicationId = "com.nutriscan.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Deployed backend on Vercel — works over any network, no USB tether needed.
@@ -36,10 +39,17 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
+                if (ciKeyPath != null) {
+                    storeFile = file(ciKeyPath)
+                    storePassword = System.getenv("KEYSTORE_PASSWORD")
+                    keyAlias = System.getenv("KEY_ALIAS")
+                    keyPassword = System.getenv("KEY_PASSWORD")
+                } else {
+                    storeFile = file(keystoreProperties["storeFile"] as String)
+                    storePassword = keystoreProperties["storePassword"] as String
+                    keyAlias = keystoreProperties["keyAlias"] as String
+                    keyPassword = keystoreProperties["keyPassword"] as String
+                }
             }
         }
     }
